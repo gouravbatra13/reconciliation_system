@@ -1,0 +1,7 @@
+export enum ProcessingStatus {
+  PROCESSING = 'PROCESSING',
+  ACCEPTED = 'ACCEPTED',
+  PROCESSED = 'PROCESSED',
+  SKIPPED = 'SKIPPED',
+  REJECTED = 'REJECTED',
+}
