@@ -1,4 +1,8 @@
 import { TOTAL_BASIS_POINTS } from '../constants/rate-schedule.constants.js';
+import type {
+  PartnerBalanceRecord,
+  PartnerBalanceResponse,
+} from '../interfaces/partner-balance.interface.js';
 import type { RateSchedule } from '../interfaces/rate-schedule.interface.js';
 
 const DECIMAL_AMOUNT_REGEX = /^\d+(\.\d{1,2})?$/;
@@ -219,6 +223,25 @@ function createRefundBucket(
     priority,
     floorCents: Math.trunc(scaled / originalAmountCents),
     remainder: scaled % originalAmountCents,
+  };
+}
+
+/**
+ * Projects internal integer-cent PartnerBalanceRecord into the external
+ * PartnerBalanceResponse with payable_now and clawback_owed.
+ */
+export function toPartnerBalanceResponse(
+  record: PartnerBalanceRecord,
+): PartnerBalanceResponse {
+  const ledgerCents = record.ledger_balance_cents;
+  const payableCents = Math.max(ledgerCents, 0);
+  const clawbackCents = Math.max(-ledgerCents, 0);
+
+  return {
+    partner_id: record.partner_id,
+    ledger_balance: formatCentsToDecimal(ledgerCents),
+    payable_now: formatCentsToDecimal(payableCents),
+    clawback_owed: formatCentsToDecimal(clawbackCents),
   };
 }
 

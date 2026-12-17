@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { IdempotencyService } from './idempotency.service.js';
+import { PayoutService } from './payout.service.js';
 import { EventType, ProcessingStatus } from './reconciliation.types.js';
 import type {
   Anomaly,
@@ -31,6 +32,7 @@ export class ReconciliationService {
     private readonly validationService: ValidationService,
     private readonly idempotencyService: IdempotencyService,
     @Optional() private readonly refundService?: RefundService,
+    @Optional() private readonly payoutService?: PayoutService,
   ) {}
 
   async processBatch(
@@ -156,6 +158,56 @@ export class ReconciliationService {
             });
           } else {
             processedEvents.push(refundResult);
+          }
+          continue;
+        }
+
+        if (
+          this.payoutService &&
+          validation.event.type === EventType.PAYOUT_DISBURSED
+        ) {
+          const payoutResult = await this.payoutService.processPayout(
+            validation.event,
+          );
+
+          if (payoutResult.reason === 'REDIS_ERROR') {
+            anomalies.push({
+              event_id: eventId,
+              reason: 'REDIS_ERROR',
+            });
+            rejectedCount += 1;
+            continue;
+          }
+
+          const finalized = await this.idempotencyService.finalize(
+            eventId,
+            decision.reservationToken,
+            decision.fingerprint,
+            payoutResult,
+          );
+
+          if (!finalized) {
+            anomalies.push({
+              event_id: eventId,
+              reason: 'IDEMPOTENCY_CONFLICT',
+            });
+            rejectedCount += 1;
+            continue;
+          }
+
+          if (payoutResult.status === ProcessingStatus.REJECTED) {
+            anomalies.push({
+              event_id: eventId,
+              reason: payoutResult.reason ?? 'PAYOUT_REJECTED',
+            });
+            rejectedCount += 1;
+          } else if (payoutResult.status === ProcessingStatus.SKIPPED) {
+            skippedEvents.push({
+              event_id: eventId,
+              reason: payoutResult.reason ?? 'SKIPPED',
+            });
+          } else {
+            processedEvents.push(payoutResult);
           }
           continue;
         }

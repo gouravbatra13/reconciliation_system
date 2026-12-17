@@ -13,6 +13,9 @@ export const RedisKeys = {
   chargeRefunds: (chargeId: string): string =>
     `${REDIS_KEY_PREFIX}:charge:${chargeId}:refunds`,
 
+  payout: (payoutEventId: string): string =>
+    `${REDIS_KEY_PREFIX}:payout:${payoutEventId}`,
+
   partnerBalance: (partnerId: string): string =>
     `${REDIS_KEY_PREFIX}:partner:${partnerId}:balance`,
 

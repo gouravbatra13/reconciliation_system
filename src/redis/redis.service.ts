@@ -4,6 +4,7 @@ import { Redis } from 'ioredis';
 import type { ChargeRecord } from '../reconciliation/domain/interfaces/charge.interface.js';
 import type { IdempotencyRecord } from '../reconciliation/domain/interfaces/idempotency.interface.js';
 import type { PartnerBalanceRecord } from '../reconciliation/domain/interfaces/partner-balance.interface.js';
+import type { PayoutRecord } from '../reconciliation/domain/interfaces/payout.interface.js';
 import type { RefundRecord } from '../reconciliation/domain/interfaces/refund.interface.js';
 import {
   REDIS_KEY_PREFIX,
@@ -193,6 +194,46 @@ redis.call('SADD', KEYS[4], charge['seller_id'], charge['referrer_id'])
 return {'OK', tostring(seller_rev), tostring(referrer_rev), tostring(platform_rev), tostring(new_cum)}
 `;
 
+const APPLY_PAYOUT_ATOMIC_LUA = `
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  return 'DUPLICATE_PAYOUT'
+end
+
+local bal_raw = redis.call('GET', KEYS[2])
+if not bal_raw then
+  return 'INSUFFICIENT_BALANCE'
+end
+
+local bal = cjson.decode(bal_raw)
+local ledger_cents = tonumber(bal['ledger_balance_cents'])
+local payout_cents = tonumber(ARGV[3])
+local available_cents = math.max(ledger_cents, 0)
+
+if payout_cents > available_cents then
+  return 'INSUFFICIENT_BALANCE'
+end
+
+local now_iso = ARGV[4]
+bal['ledger_balance_cents'] = ledger_cents - payout_cents
+bal['total_payouts_cents'] = tonumber(bal['total_payouts_cents']) + payout_cents
+bal['updated_at'] = now_iso
+
+local payout_record = {
+  payout_event_id = ARGV[1],
+  partner_id = ARGV[2],
+  payout_amount_cents = payout_cents,
+  processing_status = 'PROCESSED',
+  created_at = now_iso,
+  updated_at = now_iso
+}
+
+redis.call('SET', KEYS[2], cjson.encode(bal))
+redis.call('SET', KEYS[1], cjson.encode(payout_record))
+redis.call('SADD', KEYS[3], ARGV[2])
+
+return 'OK'
+`;
+
 @Injectable()
 export class RedisService implements OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
@@ -318,6 +359,43 @@ export class RedisService implements OnModuleDestroy {
       return null;
     }
     return JSON.parse(raw) as RefundRecord;
+  }
+
+  async getPayout(payoutEventId: string): Promise<PayoutRecord | null> {
+    const raw = await this.client.get(RedisKeys.payout(payoutEventId));
+    if (!raw) {
+      return null;
+    }
+    return JSON.parse(raw) as PayoutRecord;
+  }
+
+  async applyPayoutAtomic(params: {
+    payoutEventId: string;
+    partnerId: string;
+    payoutAmountCents: number;
+    nowIso: string;
+  }): Promise<'OK' | 'DUPLICATE_PAYOUT' | 'INSUFFICIENT_BALANCE'> {
+    const code = (await this.client.eval(
+      APPLY_PAYOUT_ATOMIC_LUA,
+      3,
+      RedisKeys.payout(params.payoutEventId),
+      RedisKeys.partnerBalance(params.partnerId),
+      RedisKeys.partnerIds(),
+      params.payoutEventId,
+      params.partnerId,
+      String(params.payoutAmountCents),
+      params.nowIso,
+    )) as string;
+
+    if (
+      code === 'OK' ||
+      code === 'DUPLICATE_PAYOUT' ||
+      code === 'INSUFFICIENT_BALANCE'
+    ) {
+      return code;
+    }
+
+    throw new Error(`Unexpected payout Lua response: ${String(code)}`);
   }
 
   async applyRefundAtomic(params: {

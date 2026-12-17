@@ -23,6 +23,7 @@ export type {
 } from './domain/interfaces/rate-schedule.interface.js';
 export type { ChargeRecord } from './domain/interfaces/charge.interface.js';
 export type { RefundRecord } from './domain/interfaces/refund.interface.js';
+export type { PayoutRecord } from './domain/interfaces/payout.interface.js';
 export type {
   PartnerBalanceRecord,
   PartnerBalanceResponse,
